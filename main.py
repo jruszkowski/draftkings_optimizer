@@ -1,9 +1,12 @@
-import gspread
-from google.oauth2.service_account import Credentials
-import pandas as pd
-import random
-import pulp
 import argparse
+import random
+import re
+
+import gspread
+import pandas as pd
+import pulp
+from google.oauth2.service_account import Credentials
+
 from espn_projections import download_projections
 
 try:
@@ -217,6 +220,53 @@ EXCLUDED_PLAYERS = [
 ]
 
 
+def parse_game_info_teams(game_info: str | None) -> tuple[str | None, str | None]:
+    """Return the two team abbreviations involved in a DK Game Info matchup."""
+    if not isinstance(game_info, str):
+        return None, None
+
+    cleaned = re.sub(r"[^A-Z0-9@]", "", game_info.upper())
+    if "@" not in cleaned:
+        return None, None
+
+    teams = []
+    for raw_team in cleaned.split("@"):
+        if not raw_team:
+            continue
+        team = re.sub(r"[0-9].*$", "", raw_team)
+        team = re.sub(r"[^A-Z]", "", team)
+        if team:
+            teams.append(team)
+
+    if len(teams) != 2:
+        return None, None
+
+    return teams[0], teams[1]
+
+
+def build_team_opponent_map(pool: pd.DataFrame) -> dict[str, str]:
+    """Map each team to the team it is playing against during the current week."""
+    team_opponents: dict[str, str] = {}
+    for _, row in pool.iterrows():
+        team = row.get("TeamAbbrev")
+        if pd.isna(team):
+            continue
+        team = str(team).strip().upper()
+        if not team:
+            continue
+
+        first_team, second_team = parse_game_info_teams(row.get("Game Info"))
+        if first_team is None or second_team is None:
+            continue
+
+        if team == first_team:
+            team_opponents[team] = second_team
+        elif team == second_team:
+            team_opponents[team] = first_team
+
+    return team_opponents
+
+
 def optimize_lineup(
     dk_df: pd.DataFrame,
     score_col: str = "projected_points",
@@ -293,6 +343,22 @@ def optimize_lineup(
     prob += pulp.lpSum(x[i] for i in players if pool.loc[i, "Position"] == "TE") <= 2
     # DST: exactly 1
     prob += pulp.lpSum(x[i] for i in players if pool.loc[i, "Position"] == "DST") == 1
+
+    # Negative-correlation rule: if a DST is selected, players on the team it is playing
+    # against cannot also be selected in the same lineup.
+    team_opponents = build_team_opponent_map(pool)
+    for dst_i in [i for i in players if pool.loc[i, "Position"] == "DST"]:
+        dst_team = str(pool.loc[dst_i, "TeamAbbrev"]).upper()
+        opponent_team = team_opponents.get(dst_team)
+        if not opponent_team:
+            continue
+
+        opponents = [
+            i for i in players
+            if str(pool.loc[i, "TeamAbbrev"]).upper() == opponent_team
+        ]
+        for opponent_i in opponents:
+            prob += x[dst_i] + x[opponent_i] <= 1
 
     # Optional QB stack rule: require at least N same-team WR/TE with selected QB.
     if min_qb_stack > 0:
