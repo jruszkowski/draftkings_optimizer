@@ -11,6 +11,26 @@
             "cwd": "${workspaceFolder}"
         },
         {
+            "name": "Run FanDuel Optimizer",
+            "type": "debugpy",
+            "request": "launch",
+            "program": "${workspaceFolder}/main.py",
+            "args": ["--source", "fanduel"],
+            "python": "${workspaceFolder}/.venv/Scripts/python.exe",
+            "console": "integratedTerminal",
+            "cwd": "${workspaceFolder}"
+        },
+        {
+            "name": "Run FanDuel Optimizer (FPPG)",
+            "type": "debugpy",
+            "request": "launch",
+            "program": "${workspaceFolder}/main.py",
+            "args": ["--source", "fanduel", "--use-avg"],
+            "python": "${workspaceFolder}/.venv/Scripts/python.exe",
+            "console": "integratedTerminal",
+            "cwd": "${workspaceFolder}"
+        },
+        {
             "name": "Download ESPN Projections",
             "type": "debugpy",
             "request": "launch",

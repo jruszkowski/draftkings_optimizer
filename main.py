@@ -126,6 +126,48 @@ def get_dk_data():
         return None
 
 
+def get_fanduel_data():
+    """Read and normalize the FanDuel worksheet into the optimizer's player schema."""
+    try:
+        client = authenticate_gspread(CREDENTIALS_FILE)
+        data = read_sheet_data(client, SHEET_URL, "fanduel")
+        if not data:
+            print("FanDuel worksheet not found or empty.")
+            return None
+
+        df = data_to_dataframe(data)
+        required = {"Position", "Salary", "Team", "FPPG"}
+        missing = sorted(required.difference(df.columns))
+        if missing:
+            print(f"FanDuel worksheet is missing columns: {', '.join(missing)}")
+            return None
+
+        first_name = df["First Name"].fillna("").astype(str).str.strip() if "First Name" in df else ""
+        nickname = df["Nickname"].fillna("").astype(str).str.strip() if "Nickname" in df else ""
+        last_name = df["Last Name"].fillna("").astype(str).str.strip() if "Last Name" in df else ""
+        display_name = nickname.where(nickname.ne(""), first_name + " " + last_name)
+
+        normalized = pd.DataFrame()
+        normalized["Name"] = display_name.str.strip()
+        normalized["Position"] = df["Position"].astype(str).str.strip().replace({"D": "DST"})
+        normalized["TeamAbbrev"] = df["Team"].astype(str).str.strip().str.upper()
+        normalized["Salary"] = pd.to_numeric(df["Salary"], errors="coerce")
+        normalized["AvgPointsPerGame"] = pd.to_numeric(df["FPPG"], errors="coerce")
+        normalized["Game Info"] = df["Game"].fillna("").astype(str).str.strip() if "Game" in df else ""
+
+        if "Injury Indicator" in df:
+            normalized["Status"] = df["Injury Indicator"].fillna("").astype(str).str.strip()
+
+        print(f"Successfully read {len(normalized)} FanDuel rows")
+        print("\nFirst 5 rows:")
+        print(normalized.head())
+        return normalized
+
+    except Exception as exc:
+        print(f"An error occurred: {exc}")
+        return None
+
+
 def random_integers_basic(count, min_val, max_val):
     """Generate list of random integers using basic random module"""
     return [random.randint(min_val, max_val) for _ in range(count)]
@@ -272,6 +314,8 @@ def optimize_lineup(
     dk_df: pd.DataFrame,
     score_col: str = "projected_points",
     min_qb_stack: int = 0,
+    platform: str = "DraftKings",
+    salary_cap: int = 50_000,
 ) -> pd.DataFrame | None:
     """
     Find the optimal DraftKings NFL lineup using integer linear programming.
@@ -325,7 +369,7 @@ def optimize_lineup(
     prob += pulp.lpSum(pool.loc[i, score_col] * x[i] for i in players)
 
     # Salary cap
-    prob += pulp.lpSum(pool.loc[i, "Salary"] * x[i] for i in players) <= SALARY_CAP
+    prob += pulp.lpSum(pool.loc[i, "Salary"] * x[i] for i in players) <= salary_cap
 
     # Total roster size = 9
     prob += pulp.lpSum(x) == TOTAL_PLAYERS
@@ -417,7 +461,7 @@ def optimize_lineup(
     total_score  = lineup[score_col].sum()
 
     print("\n" + "=" * 74)
-    print(f"OPTIMAL DRAFTKINGS LINEUP  [{score_col}]")
+    print(f"OPTIMAL {platform.upper()} LINEUP  [{score_col}]")
     print("=" * 74)
     lineup["AvgPointsPerGame"] = pd.to_numeric(lineup["AvgPointsPerGame"], errors="coerce")
     if "projected_points" in lineup.columns:
@@ -427,7 +471,7 @@ def optimize_lineup(
         display_cols.append("projected_points")
     print(lineup[display_cols].to_string(index=False))
     print("-" * 74)
-    print(f"Total Salary:  ${total_salary:,.0f} / ${SALARY_CAP:,}")
+    print(f"Total Salary:  ${total_salary:,.0f} / ${salary_cap:,}")
     print(f"{score_col}: {total_score:.2f}")
     print("=" * 74)
 
@@ -435,7 +479,13 @@ def optimize_lineup(
 
 
 def main():
-    parser = argparse.ArgumentParser(description="DraftKings NFL lineup optimizer")
+    parser = argparse.ArgumentParser(description="DraftKings/FanDuel NFL lineup optimizer")
+    parser.add_argument(
+        "--source",
+        choices=("draftkings", "fanduel"),
+        default="draftkings",
+        help="Player pool worksheet to use",
+    )
     parser.add_argument(
         "--use-avg",
         action="store_true",
@@ -450,7 +500,7 @@ def main():
     args = parser.parse_args()
     score_col = "AvgPointsPerGame" if args.use_avg else "projected_points"
 
-    dk_df = get_dk_data()
+    dk_df = get_fanduel_data() if args.source == "fanduel" else get_dk_data()
     if dk_df is None:
         return None
 
@@ -461,7 +511,15 @@ def main():
         else:
             dk_df['projected_points'] = random_integers_basic(len(dk_df), 0, 25)
 
-    lineup = optimize_lineup(dk_df, score_col=score_col, min_qb_stack=max(args.min_qb_stack, 0))
+    platform = "FanDuel" if args.source == "fanduel" else "DraftKings"
+    salary_cap = 60_000 if args.source == "fanduel" else 50_000
+    lineup = optimize_lineup(
+        dk_df,
+        score_col=score_col,
+        min_qb_stack=max(args.min_qb_stack, 0),
+        platform=platform,
+        salary_cap=salary_cap,
+    )
     return lineup
 
 
