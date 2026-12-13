@@ -41,7 +41,7 @@ def get_current_nfl_week() -> int:
     Estimate the current NFL scoring period (week) based on today's date.
     Adjust WEEK1_START if the season start date changes.
     """
-    week1_start = date(2026, 9, 4)  # Thursday of Week 1
+    week1_start = date(2026, 9, 10)  # Thursday of Week 1
     today = date.today()
     delta_days = (today - week1_start).days
     if delta_days < 0:

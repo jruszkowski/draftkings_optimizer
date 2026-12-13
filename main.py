@@ -167,27 +167,28 @@ def match_projections(dk_df: pd.DataFrame, proj_df: pd.DataFrame) -> pd.DataFram
     # D/ST merge: match by team abbreviation, then by name substring
     # (DK: "Chargers" / "Commanders", ESPN: "Chargers D/ST" / "Commanders D/ST")
     unmatched = merged["projected_points"].isna()
-    if unmatched.any():
+    dst_unmatched = unmatched & merged["Position"].eq("DST")
+    if dst_unmatched.any():
         dst_proj = proj[proj["position"] == "D/ST"][["_name_key", "_team_key", "projected_points"]]
 
         # Pass 1: match by team abbreviation
-        dst_by_team = dst_proj[["_team_key", "projected_points"]].rename(
-            columns={"projected_points": "_dst_proj"}
+        dst_by_team = dst_proj.set_index("_team_key")["projected_points"]
+        merged.loc[dst_unmatched, "projected_points"] = (
+            merged.loc[dst_unmatched, "_team_key"].map(dst_by_team).values
         )
-        dst_fill = dk.loc[unmatched, ["_team_key"]].merge(dst_by_team, on="_team_key", how="left")
-        merged.loc[unmatched, "projected_points"] = dst_fill["_dst_proj"].values
 
-        # Pass 2: for still-unmatched, check if DK name is a word in the ESPN D/ST name
+        # Pass 2: for still-unmatched DST rows, check if DK name is a word in the ESPN D/ST name
         unmatched = merged["projected_points"].isna()
-        if unmatched.any():
+        dst_unmatched = unmatched & merged["Position"].eq("DST")
+        if dst_unmatched.any():
             dst_name_map = {
                 row["_name_key"].replace(" dst", "").strip(): row["projected_points"]
                 for _, row in dst_proj.iterrows()
             }
             def _dst_name_lookup(dk_name_key):
                 return dst_name_map.get(dk_name_key)
-            merged.loc[unmatched, "projected_points"] = (
-                dk.loc[unmatched, "_name_key"].map(_dst_name_lookup).values
+            merged.loc[dst_unmatched, "projected_points"] = (
+                merged.loc[dst_unmatched, "_name_key"].map(_dst_name_lookup).values
             )
 
     # Final fallback: name-only match for remaining unmatched
